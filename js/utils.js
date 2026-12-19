@@ -135,16 +135,30 @@ function getSaleDisplayCustomerName(sale, customer) {
 }
 
 /**
- * 등록된 모든 기타거래처 상호명 고유 목록 반환 (자동완성/필터용)
+ * 등록된 기타거래처 상호명 고유 목록 반환 (자동완성/필터용)
+ * 기본적으로 사용자가 숨김(삭제) 처리한 이름은 자동완성에서 제외됨
  */
-function getEtcSubCustomerNames(customerId = '') {
+function getEtcSubCustomerNames(customerId = '', options = {}) {
   if (typeof state === 'undefined' || !state.sales) return [];
+  const includeHidden = Boolean(options && options.includeHidden);
+  const hiddenSet = new Set(
+    includeHidden ? [] : (Array.isArray(state.hiddenEtcSubCustomers) ? state.hiddenEtcSubCustomers : [])
+  );
   const nameSet = new Set();
   state.sales.forEach(s => {
     if (customerId && s.customerId !== customerId) return;
     const sub = (s.subCustomerName || '').trim();
-    if (sub) nameSet.add(sub);
+    if (sub && !hiddenSet.has(sub)) nameSet.add(sub);
   });
   return Array.from(nameSet).sort((a, b) => a.localeCompare(b, 'ko'));
+}
+
+/**
+ * 자동완성에서 숨김(삭제) 처리된 기타거래처 상호명 목록 반환
+ */
+function getHiddenEtcSubCustomerNames() {
+  if (typeof state === 'undefined' || !Array.isArray(state.hiddenEtcSubCustomers)) return [];
+  return [...new Set(state.hiddenEtcSubCustomers.map(n => (n || '').trim()).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, 'ko'));
 }
 

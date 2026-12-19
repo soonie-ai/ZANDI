@@ -639,18 +639,139 @@ const PRODUCT_TYPE_LABELS = {
 };
 
 // 4.3. Sales View
-// 기타거래처 상호명 자동완성 datalist 갱신
+// 기타거래처 상호명 자동완성 datalist 및 관리 패널 갱신
 function renderEtcSubCustomerDatalist() {
   const datalist = document.getElementById('etc-sub-customer-datalist');
-  if (!datalist || typeof getEtcSubCustomerNames !== 'function') return;
-  const names = getEtcSubCustomerNames();
-  datalist.innerHTML = '';
-  names.forEach(name => {
-    const opt = document.createElement('option');
-    opt.value = name;
-    datalist.appendChild(opt);
-  });
+  if (typeof getEtcSubCustomerNames !== 'function') return;
+
+  const activeNames = getEtcSubCustomerNames();
+  const hiddenNames = typeof getHiddenEtcSubCustomerNames === 'function' ? getHiddenEtcSubCustomerNames() : [];
+
+  if (datalist) {
+    datalist.innerHTML = '';
+    activeNames.forEach(name => {
+      const opt = document.createElement('option');
+      opt.value = name;
+      datalist.appendChild(opt);
+    });
+  }
+
+  // 버튼 레이블 개수 표시 업데이트
+  const btnLabel = document.getElementById('etc-sub-manager-btn-label');
+  if (btnLabel) {
+    btnLabel.textContent = activeNames.length > 0 ? `자동완성 관리 (${activeNames.length})` : '자동완성 관리';
+  }
+
+  // 사용 중인 자동완성 칩 렌더링 (클릭 시 입력, X 클릭 시 자동완성에서 삭제)
+  const chipsContainer = document.getElementById('etc-sub-customer-chips');
+  if (chipsContainer) {
+    chipsContainer.innerHTML = '';
+    if (activeNames.length === 0) {
+      chipsContainer.innerHTML = '<span class="text-[11px] text-slate-500">자동완성에 등록된 상호명이 없습니다.</span>';
+    } else {
+      activeNames.forEach(name => {
+        const chip = document.createElement('span');
+        chip.className = 'inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-md bg-black/50 border border-amber-500/35 text-[11px] text-amber-100';
+
+        const pickBtn = document.createElement('button');
+        pickBtn.type = 'button';
+        pickBtn.className = 'hover:text-amber-300 transition-colors font-medium';
+        pickBtn.textContent = name;
+        pickBtn.title = `'${name}' 입력란에 채우기`;
+        pickBtn.addEventListener('click', () => {
+          const input = document.getElementById('sale-sub-customer');
+          if (input) {
+            input.value = name;
+            input.focus();
+          }
+        });
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'w-4 h-4 rounded flex items-center justify-center text-slate-400 hover:text-rose-400 hover:bg-rose-500/15 transition-colors text-[11px] leading-none';
+        delBtn.textContent = '✕';
+        delBtn.title = `'${name}' 자동완성 목록에서 삭제`;
+        delBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          hideEtcSubCustomerName(name);
+        });
+
+        chip.appendChild(pickBtn);
+        chip.appendChild(delBtn);
+        chipsContainer.appendChild(chip);
+      });
+    }
+  }
+
+  // 삭제(숨김)된 상호명 복원 영역 렌더링
+  const hiddenSection = document.getElementById('etc-hidden-sub-section');
+  const hiddenChipsContainer = document.getElementById('etc-hidden-sub-chips');
+  if (hiddenSection && hiddenChipsContainer) {
+    if (hiddenNames.length > 0) {
+      hiddenSection.classList.remove('hidden');
+      hiddenChipsContainer.innerHTML = '';
+      hiddenNames.forEach(name => {
+        const restoreBtn = document.createElement('button');
+        restoreBtn.type = 'button';
+        restoreBtn.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-900/70 border border-slate-700 text-[11px] text-slate-400 hover:text-emerald-300 hover:border-emerald-500/40 transition-colors';
+        restoreBtn.textContent = `${name} ↺`;
+        restoreBtn.title = `'${name}' 자동완성 목록으로 복원`;
+        restoreBtn.addEventListener('click', () => {
+          restoreEtcSubCustomerName(name);
+        });
+        hiddenChipsContainer.appendChild(restoreBtn);
+      });
+    } else {
+      hiddenSection.classList.add('hidden');
+      hiddenChipsContainer.innerHTML = '';
+    }
+  }
 }
+
+window.toggleEtcSubCustomerManager = function() {
+  const manager = document.getElementById('etc-sub-customer-manager');
+  if (!manager) return;
+  manager.classList.toggle('hidden');
+  renderEtcSubCustomerDatalist();
+};
+
+window.hideEtcSubCustomerName = async function(name) {
+  const cleanName = (name || '').trim();
+  if (!cleanName) return;
+  if (!Array.isArray(state.hiddenEtcSubCustomers)) state.hiddenEtcSubCustomers = [];
+  if (!state.hiddenEtcSubCustomers.includes(cleanName)) {
+    state.hiddenEtcSubCustomers.push(cleanName);
+    localStorage.setItem('etc_hidden_sub_customers', JSON.stringify(state.hiddenEtcSubCustomers));
+    saveState();
+    renderEtcSubCustomerDatalist();
+    if (typeof pushSetting === 'function') {
+      try {
+        await pushSetting('etc_hidden_sub_customers', JSON.stringify(state.hiddenEtcSubCustomers));
+      } catch (err) {
+        console.warn('[hideEtcSubCustomerName] 설정 동기화 실패:', err);
+      }
+    }
+  }
+};
+
+window.restoreEtcSubCustomerName = async function(name) {
+  const cleanName = (name || '').trim();
+  if (!cleanName || !Array.isArray(state.hiddenEtcSubCustomers)) return;
+  const idx = state.hiddenEtcSubCustomers.indexOf(cleanName);
+  if (idx !== -1) {
+    state.hiddenEtcSubCustomers.splice(idx, 1);
+    localStorage.setItem('etc_hidden_sub_customers', JSON.stringify(state.hiddenEtcSubCustomers));
+    saveState();
+    renderEtcSubCustomerDatalist();
+    if (typeof pushSetting === 'function') {
+      try {
+        await pushSetting('etc_hidden_sub_customers', JSON.stringify(state.hiddenEtcSubCustomers));
+      } catch (err) {
+        console.warn('[restoreEtcSubCustomerName] 설정 동기화 실패:', err);
+      }
+    }
+  }
+};
 
 // 기타거래처 상호별 미수금 칩 클릭 시 필터 즉시 전환
 window.selectEtcSubCustomerFilter = function(subName) {

@@ -185,6 +185,15 @@ async function pullFromSupabase() {
               state.recent_activities = [];
             }
           }
+          if (s.key === 'etc_hidden_sub_customers') {
+            try {
+              const parsed = JSON.parse(s.value);
+              state.hiddenEtcSubCustomers = Array.isArray(parsed) ? parsed : [];
+              localStorage.setItem('etc_hidden_sub_customers', JSON.stringify(state.hiddenEtcSubCustomers));
+            } catch (err) {
+              state.hiddenEtcSubCustomers = [];
+            }
+          }
           if (s.key === 'zandi_password') {
             localStorage.setItem('zandi_password', s.value);
           }

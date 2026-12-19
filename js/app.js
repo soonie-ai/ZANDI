@@ -286,11 +286,17 @@ function initForms() {
   const toggleSaleSubCustomerField = (custId) => {
     const wrapper = document.getElementById('sale-sub-customer-wrapper');
     const input = document.getElementById('sale-sub-customer');
+    const manager = document.getElementById('etc-sub-customer-manager');
     if (!wrapper || !input) return;
     if (typeof isEtcCustomer === 'function' && isEtcCustomer(custId)) {
       wrapper.classList.remove('hidden');
+      if (typeof renderEtcSubCustomerDatalist === 'function') {
+        renderEtcSubCustomerDatalist();
+      }
+      if (window.lucide) window.lucide.createIcons();
     } else {
       wrapper.classList.add('hidden');
+      if (manager) manager.classList.add('hidden');
       input.value = '';
     }
   };
@@ -333,6 +339,13 @@ function initForms() {
     const subCustomerName = (typeof isEtcCustomer === 'function' && isEtcCustomer(customerId) && subCustomerEl)
       ? subCustomerEl.value.trim()
       : '';
+
+    // 숨김(삭제) 처리했던 상호명으로 새 거래를 직접 등록하면 자동완성 목록에 자동 복귀
+    if (subCustomerName && Array.isArray(state.hiddenEtcSubCustomers) && state.hiddenEtcSubCustomers.includes(subCustomerName)) {
+      if (typeof restoreEtcSubCustomerName === 'function') {
+        await restoreEtcSubCustomerName(subCustomerName);
+      }
+    }
 
     const rows = document.querySelectorAll('.sale-item-row');
     if (rows.length === 0) {
@@ -1220,6 +1233,11 @@ function initForms() {
       sale.subCustomerName = (typeof isEtcCustomer === 'function' && isEtcCustomer(sale.customerId) && editSubEl)
         ? editSubEl.value.trim()
         : '';
+      if (sale.subCustomerName && Array.isArray(state.hiddenEtcSubCustomers) && state.hiddenEtcSubCustomers.includes(sale.subCustomerName)) {
+        if (typeof restoreEtcSubCustomerName === 'function') {
+          await restoreEtcSubCustomerName(sale.subCustomerName);
+        }
+      }
       sale.saleDate = document.getElementById('edit-sale-date').value;
       sale.productType = document.getElementById('edit-sale-type').value;
       sale.quantity = Number(document.getElementById('edit-sale-qty').value);

@@ -70,6 +70,7 @@ let state = {
   rents: [],
   expenses: [],
   recent_activities: [],
+  hiddenEtcSubCustomers: [],
   isAuthenticated: false
 };
 
@@ -133,6 +134,14 @@ function loadState() {
     if (!state.recent_activities) {
       state.recent_activities = [];
     }
+    if (!Array.isArray(state.hiddenEtcSubCustomers)) {
+      try {
+        const cachedHidden = localStorage.getItem('etc_hidden_sub_customers');
+        state.hiddenEtcSubCustomers = cachedHidden ? JSON.parse(cachedHidden) : [];
+      } catch (e) {
+        state.hiddenEtcSubCustomers = [];
+      }
+    }
     if (state.customers) {
       const localSortOrder = localStorage.getItem('customer_sort_order');
       if (localSortOrder) {
@@ -157,6 +166,7 @@ function loadState() {
     state.rents = INITIAL_RENTS;
     state.expenses = INITIAL_EXPENSES;
     state.recent_activities = [];
+    state.hiddenEtcSubCustomers = [];
     saveState();
   }
   
@@ -189,7 +199,8 @@ function saveState() {
     attendance: state.attendance,
     rents: state.rents,
     expenses: state.expenses,
-    recent_activities: state.recent_activities
+    recent_activities: state.recent_activities,
+    hiddenEtcSubCustomers: state.hiddenEtcSubCustomers || []
   }));
 }
 
