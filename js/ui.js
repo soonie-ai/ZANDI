@@ -1894,15 +1894,332 @@ window.openRentEditModal = function(id) {
   document.getElementById('rent-edit-modal').classList.remove('hidden');
 };
 
-// 4.6. 농자재 지출 관리 (Expenses)
+// 4.6. 농자재 지출 관리 (Expenses) — 항목 관리 + 항목별 합계 칩 + 기간/검색 필터
+function renderExpenseUsageUI() {
+  if (typeof getExpenseUsageSuggestions !== 'function') return;
+  const suggestions = getExpenseUsageSuggestions();
+  const hiddenUsages = typeof getHiddenExpenseUsageNames === 'function' ? getHiddenExpenseUsageNames() : [];
+
+  // 1) datalist 갱신 (등록 및 수정 모달 공용)
+  const datalist = document.getElementById('expense-usage-datalist');
+  if (datalist) {
+    datalist.innerHTML = '';
+    suggestions.forEach(name => {
+      const opt = document.createElement('option');
+      opt.value = name;
+      datalist.appendChild(opt);
+    });
+  }
+
+  // 2) 버튼 레이블 개수 표시
+  const btnLabel = document.getElementById('expense-usage-manager-btn-label');
+  if (btnLabel) {
+    btnLabel.textContent = suggestions.length > 0 ? `항목 관리 (${suggestions.length})` : '항목 관리';
+  }
+
+  // 3) 지출 등록 폼 원클릭 빠른 선택 칩
+  const quickChips = document.getElementById('expense-usage-quick-chips');
+  if (quickChips) {
+    quickChips.innerHTML = '';
+    suggestions.forEach(name => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'px-2 py-0.5 rounded-md text-[11px] font-medium bg-black/45 text-emerald-200 border border-emerald-500/30 hover:bg-emerald-500/20 hover:border-emerald-400 transition-all';
+      btn.textContent = name;
+      btn.title = `'${name}' 바로 입력`;
+      btn.addEventListener('click', () => {
+        const usageInput = document.getElementById('expense-usage');
+        const amountInput = document.getElementById('expense-amount');
+        if (usageInput) usageInput.value = name;
+        if (amountInput) amountInput.focus();
+      });
+      quickChips.appendChild(btn);
+    });
+  }
+
+  // 4) 항목 관리 패널 내 삭제(숨김) 칩
+  const manageChips = document.getElementById('expense-usage-manage-chips');
+  if (manageChips) {
+    manageChips.innerHTML = '';
+    if (suggestions.length === 0) {
+      manageChips.innerHTML = '<span class="text-[11px] text-slate-500">표시할 항목이 없습니다. 위에서 새 항목을 추가해 주세요.</span>';
+    } else {
+      suggestions.forEach(name => {
+        const chip = document.createElement('span');
+        chip.className = 'inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-md bg-black/50 border border-emerald-500/35 text-[11px] text-emerald-100';
+
+        const labelSpan = document.createElement('span');
+        labelSpan.textContent = name;
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'w-4 h-4 rounded flex items-center justify-center text-slate-400 hover:text-rose-400 hover:bg-rose-500/15 transition-colors text-[11px] leading-none';
+        delBtn.textContent = '✕';
+        delBtn.title = `'${name}' 추천 목록에서 삭제`;
+        delBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          hideExpenseUsageName(name);
+        });
+
+        chip.appendChild(labelSpan);
+        chip.appendChild(delBtn);
+        manageChips.appendChild(chip);
+      });
+    }
+  }
+
+  // 5) 삭제(숨김)된 항목 복원 영역
+  const hiddenSection = document.getElementById('expense-hidden-usage-section');
+  const hiddenChips = document.getElementById('expense-hidden-usage-chips');
+  if (hiddenSection && hiddenChips) {
+    if (hiddenUsages.length > 0) {
+      hiddenSection.classList.remove('hidden');
+      hiddenChips.innerHTML = '';
+      hiddenUsages.forEach(name => {
+        const restoreBtn = document.createElement('button');
+        restoreBtn.type = 'button';
+        restoreBtn.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-900/70 border border-slate-700 text-[11px] text-slate-400 hover:text-emerald-300 hover:border-emerald-500/40 transition-colors';
+        restoreBtn.textContent = `${name} ↺`;
+        restoreBtn.title = `'${name}' 다시 복원`;
+        restoreBtn.addEventListener('click', () => {
+          restoreExpenseUsageName(name);
+        });
+        hiddenChips.appendChild(restoreBtn);
+      });
+    } else {
+      hiddenSection.classList.add('hidden');
+      hiddenChips.innerHTML = '';
+    }
+  }
+}
+
+window.toggleExpenseUsageManager = function() {
+  const panel = document.getElementById('expense-usage-manager');
+  if (!panel) return;
+  panel.classList.toggle('hidden');
+  renderExpenseUsageUI();
+};
+
+window.addCustomExpenseUsage = async function() {
+  const input = document.getElementById('new-expense-usage-input');
+  if (!input) return;
+  const cleanName = input.value.trim();
+  if (!cleanName) return;
+
+  if (!Array.isArray(state.customExpenseUsages)) state.customExpenseUsages = [];
+  if (!Array.isArray(state.hiddenExpenseUsages)) state.hiddenExpenseUsages = [];
+
+  // 숨김 목록에 있었다면 해제
+  const hiddenIdx = state.hiddenExpenseUsages.indexOf(cleanName);
+  if (hiddenIdx !== -1) {
+    state.hiddenExpenseUsages.splice(hiddenIdx, 1);
+    localStorage.setItem('expense_hidden_usages', JSON.stringify(state.hiddenExpenseUsages));
+    if (typeof pushSetting === 'function') {
+      try { await pushSetting('expense_hidden_usages', JSON.stringify(state.hiddenExpenseUsages)); } catch (e) {}
+    }
+  }
+
+  // 기본 항목에도 없고 커스텀에도 없으면 추가
+  const isDefault = typeof DEFAULT_EXPENSE_USAGES !== 'undefined' && DEFAULT_EXPENSE_USAGES.includes(cleanName);
+  if (!isDefault && !state.customExpenseUsages.includes(cleanName)) {
+    state.customExpenseUsages.push(cleanName);
+    localStorage.setItem('expense_custom_usages', JSON.stringify(state.customExpenseUsages));
+    if (typeof pushSetting === 'function') {
+      try { await pushSetting('expense_custom_usages', JSON.stringify(state.customExpenseUsages)); } catch (e) {}
+    }
+  }
+
+  input.value = '';
+  saveState();
+  renderExpenseUsageUI();
+  if (typeof showToast === 'function') showToast(`'${cleanName}' 항목이 추가되었습니다.`, 'success');
+};
+
+window.hideExpenseUsageName = async function(name) {
+  const cleanName = (name || '').trim();
+  if (!cleanName) return;
+  if (!Array.isArray(state.hiddenExpenseUsages)) state.hiddenExpenseUsages = [];
+  if (!state.hiddenExpenseUsages.includes(cleanName)) {
+    state.hiddenExpenseUsages.push(cleanName);
+    localStorage.setItem('expense_hidden_usages', JSON.stringify(state.hiddenExpenseUsages));
+    saveState();
+    renderExpenseUsageUI();
+    if (typeof pushSetting === 'function') {
+      try { await pushSetting('expense_hidden_usages', JSON.stringify(state.hiddenExpenseUsages)); } catch (e) {}
+    }
+  }
+};
+
+window.restoreExpenseUsageName = async function(name) {
+  const cleanName = (name || '').trim();
+  if (!cleanName || !Array.isArray(state.hiddenExpenseUsages)) return;
+  const idx = state.hiddenExpenseUsages.indexOf(cleanName);
+  if (idx !== -1) {
+    state.hiddenExpenseUsages.splice(idx, 1);
+    localStorage.setItem('expense_hidden_usages', JSON.stringify(state.hiddenExpenseUsages));
+    saveState();
+    renderExpenseUsageUI();
+    if (typeof pushSetting === 'function') {
+      try { await pushSetting('expense_hidden_usages', JSON.stringify(state.hiddenExpenseUsages)); } catch (e) {}
+    }
+  }
+};
+
+window.toggleExpenseUsageFilter = function(usageName) {
+  const clean = (usageName || '').trim();
+  if (!clean) {
+    expenseFilters.selectedUsages = [];
+  } else if (expenseFilters.multiSelect) {
+    const idx = expenseFilters.selectedUsages.indexOf(clean);
+    if (idx !== -1) {
+      expenseFilters.selectedUsages.splice(idx, 1);
+    } else {
+      expenseFilters.selectedUsages.push(clean);
+    }
+  } else {
+    // 단일 선택 모드: 이미 선택된 항목을 다시 누르면 해제, 아니면 즉시 전환
+    if (expenseFilters.selectedUsages.length === 1 && expenseFilters.selectedUsages[0] === clean) {
+      expenseFilters.selectedUsages = [];
+    } else {
+      expenseFilters.selectedUsages = [clean];
+    }
+  }
+  renderExpenses();
+};
+
+window.clearExpenseUsageSelection = function() {
+  expenseFilters.selectedUsages = [];
+  renderExpenses();
+};
+
+window.resetExpenseFilters = function() {
+  expenseFilters.selectedUsages = [];
+  expenseFilters.month = '';
+  expenseFilters.startDate = '';
+  expenseFilters.endDate = '';
+  expenseFilters.search = '';
+
+  const monthEl = document.getElementById('filter-expense-month');
+  const startEl = document.getElementById('filter-expense-start');
+  const endEl = document.getElementById('filter-expense-end');
+  const searchEl = document.getElementById('filter-expense-search');
+  if (monthEl) monthEl.value = '';
+  if (startEl) startEl.value = '';
+  if (endEl) endEl.value = '';
+  if (searchEl) searchEl.value = '';
+
+  renderExpenses();
+};
+
 function renderExpenses() {
   const expenseList = document.getElementById('expense-list');
   if (!expenseList) return;
 
+  // 자주 쓰는 항목 칩 및 datalist 갱신
+  renderExpenseUsageUI();
+
   const expenses = state.expenses || [];
-  
+
+  // 월별 조회 드롭다운 동적 채우기
+  const monthSelect = document.getElementById('filter-expense-month');
+  if (monthSelect) {
+    const savedVal = expenseFilters.month || monthSelect.value || '';
+    const months = new Set();
+    expenses.forEach(e => {
+      if (e.expenseDate && e.expenseDate.length >= 7) {
+        months.add(e.expenseDate.substring(0, 7));
+      }
+    });
+    const sortedMonths = Array.from(months).sort().reverse();
+    monthSelect.innerHTML = '<option value="">전체 기간</option>';
+    sortedMonths.forEach(m => {
+      const opt = document.createElement('option');
+      opt.value = m;
+      opt.textContent = `${m.split('-')[0]}년 ${m.split('-')[1]}월`;
+      monthSelect.appendChild(opt);
+    });
+    monthSelect.value = months.has(savedVal) ? savedVal : '';
+    expenseFilters.month = monthSelect.value;
+  }
+
+  // 1단계 필터: 기간 + 키워드 검색 (항목별 집계 칩의 기준 데이터)
+  const searchKw = (expenseFilters.search || '').trim().toLowerCase();
+  const baseFiltered = expenses.filter(exp => {
+    const dateStr = exp.expenseDate || '';
+    if (expenseFilters.month) {
+      if (!dateStr.startsWith(expenseFilters.month)) return false;
+    } else {
+      if (expenseFilters.startDate && dateStr < expenseFilters.startDate) return false;
+      if (expenseFilters.endDate && dateStr > expenseFilters.endDate) return false;
+    }
+    if (searchKw) {
+      const usageLow = (exp.usage || '').toLowerCase();
+      const notesLow = (exp.notes || '').toLowerCase();
+      if (!usageLow.includes(searchKw) && !notesLow.includes(searchKw)) return false;
+    }
+    return true;
+  });
+
+  const baseTotalAmount = baseFiltered.reduce((sum, e) => sum + Number(e.amount || 0), 0);
+
+  // 항목(사용처)별 합계/건수 집계
+  const usageStats = new Map();
+  baseFiltered.forEach(exp => {
+    const key = (exp.usage || '').trim() || '(미입력)';
+    if (!usageStats.has(key)) {
+      usageStats.set(key, { count: 0, amount: 0 });
+    }
+    const st = usageStats.get(key);
+    st.count += 1;
+    st.amount += Number(exp.amount || 0);
+  });
+
+  // 현재 기준 데이터에 없는 선택 항목은 자동 정리
+  expenseFilters.selectedUsages = (expenseFilters.selectedUsages || []).filter(u => usageStats.has(u));
+
+  // 항목별 지출 합계 칩 바 렌더링
+  const categoryChipsEl = document.getElementById('expense-category-chips');
+  if (categoryChipsEl) {
+    categoryChipsEl.innerHTML = '';
+
+    // '전체' 칩
+    const isAllActive = expenseFilters.selectedUsages.length === 0;
+    const allBtn = document.createElement('button');
+    allBtn.type = 'button';
+    allBtn.className = isAllActive
+      ? 'px-2.5 py-1 rounded-md text-[11px] font-bold bg-zandiPrimary text-black border border-emerald-300 shadow-sm transition-all'
+      : 'px-2.5 py-1 rounded-md text-[11px] font-medium bg-black/40 text-slate-300 border border-slate-700 hover:border-emerald-400/50 transition-all';
+    allBtn.innerHTML = `전체 <span class="opacity-80 ml-0.5">(${baseFiltered.length}건)</span> <strong class="ml-1">${baseTotalAmount.toLocaleString()}원</strong>`;
+    allBtn.addEventListener('click', () => clearExpenseUsageSelection());
+    categoryChipsEl.appendChild(allBtn);
+
+    // 금액 큰 순 -> 건수 많은 순 -> 가나다순 정렬
+    const sortedUsages = Array.from(usageStats.entries()).sort((a, b) => {
+      if (b[1].amount !== a[1].amount) return b[1].amount - a[1].amount;
+      if (b[1].count !== a[1].count) return b[1].count - a[1].count;
+      return a[0].localeCompare(b[0], 'ko');
+    });
+
+    sortedUsages.forEach(([usageName, st]) => {
+      const isSelected = expenseFilters.selectedUsages.includes(usageName);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = isSelected
+        ? 'px-2.5 py-1 rounded-md text-[11px] font-bold bg-emerald-400 text-black border border-emerald-200 shadow-sm transition-all'
+        : 'px-2.5 py-1 rounded-md text-[11px] font-medium bg-black/40 text-slate-200 border border-zandiBorder/60 hover:border-emerald-400/60 hover:bg-emerald-950/30 transition-all';
+      btn.innerHTML = `${escapeHtml(usageName)} <span class="${isSelected ? 'text-emerald-950' : 'text-slate-400'} ml-0.5">${st.count}건</span> <strong class="${isSelected ? 'text-black' : 'text-emerald-400'} ml-1">${st.amount.toLocaleString()}원</strong>`;
+      btn.addEventListener('click', () => toggleExpenseUsageFilter(usageName));
+      categoryChipsEl.appendChild(btn);
+    });
+  }
+
+  // 2단계 필터: 선택된 항목(들) 적용
+  const finalExpenses = expenseFilters.selectedUsages.length > 0
+    ? baseFiltered.filter(exp => expenseFilters.selectedUsages.includes((exp.usage || '').trim() || '(미입력)'))
+    : baseFiltered;
+
   // 날짜 내림차순 정렬
-  const sortedExpenses = [...expenses].sort((a, b) => {
+  const sortedExpenses = [...finalExpenses].sort((a, b) => {
     return new Date(b.expenseDate) - new Date(a.expenseDate);
   });
 
@@ -1911,34 +2228,72 @@ function renderExpenses() {
 
   const totalCountEl = document.getElementById('expense-total-count');
   const totalAmountEl = document.getElementById('expense-total-amount');
+  const filterBadgeEl = document.getElementById('expense-filter-badge');
+  const totalShareEl = document.getElementById('expense-total-share');
+  const subtitleEl = document.getElementById('expense-table-subtitle');
 
   if (totalCountEl) totalCountEl.textContent = totalCount.toLocaleString();
   if (totalAmountEl) totalAmountEl.textContent = totalAmount.toLocaleString();
 
+  // 조회 조건 뱃지 & 비중 계산
+  const badgeParts = [];
+  if (expenseFilters.selectedUsages.length > 0) {
+    badgeParts.push(expenseFilters.selectedUsages.join(' + '));
+  }
+  if (expenseFilters.month) {
+    badgeParts.push(`${expenseFilters.month.split('-')[0]}년 ${expenseFilters.month.split('-')[1]}월`);
+  } else if (expenseFilters.startDate || expenseFilters.endDate) {
+    badgeParts.push(`${expenseFilters.startDate || '처음'} ~ ${expenseFilters.endDate || '현재'}`);
+  }
+  if (searchKw) {
+    badgeParts.push(`검색: "${expenseFilters.search.trim()}"`);
+  }
+  const badgeText = badgeParts.length > 0 ? badgeParts.join(' · ') : '전체 기간';
+  if (filterBadgeEl) filterBadgeEl.textContent = badgeText;
+
+  if (totalShareEl) {
+    const sharePct = baseTotalAmount > 0 ? ((totalAmount / baseTotalAmount) * 100).toFixed(1) : '0.0';
+    totalShareEl.textContent = expenseFilters.selectedUsages.length > 0
+      ? `기간 내 전체(${baseTotalAmount.toLocaleString()}원) 중 ${sharePct}%`
+      : `기간 내 전체 합계`;
+  }
+  if (subtitleEl) {
+    subtitleEl.textContent = badgeParts.length > 0 ? `[${badgeText}] 기준 ${totalCount}건 · ${totalAmount.toLocaleString()}원` : `총 ${totalCount}건`;
+  }
+
   expenseList.innerHTML = '';
   if (sortedExpenses.length === 0) {
-    expenseList.innerHTML = '<tr><td colspan="5" class="p-6 text-center text-gray-500 text-xs">등록된 농자재 지출 내역이 없습니다.</td></tr>';
+    expenseList.innerHTML = '<tr><td colspan="5" class="p-6 text-center text-gray-500 text-xs">조건에 맞는 농자재 지출 내역이 없습니다.</td></tr>';
   } else {
     sortedExpenses.forEach(exp => {
+      const usageClean = (exp.usage || '').trim() || '-';
       const tr = document.createElement('tr');
       tr.id = `expense-row-${exp.id}`;
       tr.className = 'border-b border-gray-800 hover:bg-emerald-950/20 text-xs';
       tr.innerHTML = `
-        <td class="p-3 text-gray-300">${exp.expenseDate || '-'}</td>
-        <td class="p-3 text-white font-medium pl-2">${exp.usage || '-'}</td>
-        <td class="p-3 text-right text-emerald-400 font-bold">${Number(exp.amount || 0).toLocaleString()}원</td>
-        <td class="p-3 text-gray-400 max-w-[150px] truncate" title="${exp.notes || ''}">${exp.notes || '-'}</td>
+        <td class="p-3 text-gray-300 whitespace-nowrap">${escapeHtml(exp.expenseDate || '-')}</td>
+        <td class="p-3 pl-2">
+          <button type="button" class="expense-usage-row-badge px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-200 border border-emerald-500/30 hover:bg-emerald-500/25 font-semibold transition-colors" title="클릭 시 '${escapeHtml(usageClean)}' 내역만 보기">
+            ${escapeHtml(usageClean)}
+          </button>
+        </td>
+        <td class="p-3 text-right text-emerald-400 font-bold whitespace-nowrap">${Number(exp.amount || 0).toLocaleString()}원</td>
+        <td class="p-3 text-gray-400 max-w-[180px] truncate" title="${escapeHtml(exp.notes || '')}">${escapeHtml(exp.notes || '-')}</td>
         <td class="p-3 text-center no-print">
           <div class="flex items-center justify-center gap-1.5">
-            <button onclick="openExpenseEditModal('${exp.id}')" class="text-emerald-400 hover:text-emerald-300 p-1">
+            <button onclick="openExpenseEditModal('${exp.id}')" class="text-emerald-400 hover:text-emerald-300 p-1" title="수정">
               <i data-lucide="edit-2" class="w-3.5 h-3.5"></i>
             </button>
-            <button onclick="deleteExpense('${exp.id}')" class="text-rose-400 hover:text-rose-300 p-1">
+            <button onclick="deleteExpense('${exp.id}')" class="text-rose-400 hover:text-rose-300 p-1" title="삭제">
               <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
             </button>
           </div>
         </td>
       `;
+      const badgeBtn = tr.querySelector('.expense-usage-row-badge');
+      if (badgeBtn && usageClean !== '-') {
+        badgeBtn.addEventListener('click', () => toggleExpenseUsageFilter(usageClean));
+      }
       expenseList.appendChild(tr);
     });
   }

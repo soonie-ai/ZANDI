@@ -162,3 +162,53 @@ function getHiddenEtcSubCustomerNames() {
     .sort((a, b) => a.localeCompare(b, 'ko'));
 }
 
+/**
+ * 농자재 지출 자주 쓰는 항목(사용처) 목록 반환
+ * 기본 항목 + 사용자 추가 항목 + 기존 지출 내역의 사용처를 통합하되, 숨김(삭제) 처리된 항목은 제외
+ */
+function getExpenseUsageSuggestions(options = {}) {
+  const includeHidden = Boolean(options && options.includeHidden);
+  const hiddenSet = new Set(
+    includeHidden ? [] : (typeof state !== 'undefined' && Array.isArray(state.hiddenExpenseUsages) ? state.hiddenExpenseUsages : [])
+  );
+
+  // 우선순위: 1) 기본 항목 순서 유지 -> 2) 사용자 직접 추가 항목 -> 3) 기존 지출 내역 사용처(빈도 높은 순)
+  const ordered = [];
+  const added = new Set();
+  const pushIfValid = (raw) => {
+    const name = (raw || '').trim();
+    if (!name || added.has(name) || hiddenSet.has(name)) return;
+    added.add(name);
+    ordered.push(name);
+  };
+
+  if (typeof DEFAULT_EXPENSE_USAGES !== 'undefined' && Array.isArray(DEFAULT_EXPENSE_USAGES)) {
+    DEFAULT_EXPENSE_USAGES.forEach(pushIfValid);
+  }
+  if (typeof state !== 'undefined' && Array.isArray(state.customExpenseUsages)) {
+    state.customExpenseUsages.forEach(pushIfValid);
+  }
+  if (typeof state !== 'undefined' && Array.isArray(state.expenses)) {
+    const freqMap = new Map();
+    state.expenses.forEach(e => {
+      const u = (e.usage || '').trim();
+      if (!u) return;
+      freqMap.set(u, (freqMap.get(u) || 0) + 1);
+    });
+    Array.from(freqMap.entries())
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ko'))
+      .forEach(([u]) => pushIfValid(u));
+  }
+
+  return ordered;
+}
+
+/**
+ * 자동완성/빠른선택에서 숨김(삭제) 처리된 농자재 지출 항목 목록 반환
+ */
+function getHiddenExpenseUsageNames() {
+  if (typeof state === 'undefined' || !Array.isArray(state.hiddenExpenseUsages)) return [];
+  return [...new Set(state.hiddenExpenseUsages.map(n => (n || '').trim()).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, 'ko'));
+}
+

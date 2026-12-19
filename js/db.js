@@ -194,6 +194,24 @@ async function pullFromSupabase() {
               state.hiddenEtcSubCustomers = [];
             }
           }
+          if (s.key === 'expense_custom_usages') {
+            try {
+              const parsed = JSON.parse(s.value);
+              state.customExpenseUsages = Array.isArray(parsed) ? parsed : [];
+              localStorage.setItem('expense_custom_usages', JSON.stringify(state.customExpenseUsages));
+            } catch (err) {
+              state.customExpenseUsages = [];
+            }
+          }
+          if (s.key === 'expense_hidden_usages') {
+            try {
+              const parsed = JSON.parse(s.value);
+              state.hiddenExpenseUsages = Array.isArray(parsed) ? parsed : [];
+              localStorage.setItem('expense_hidden_usages', JSON.stringify(state.hiddenExpenseUsages));
+            } catch (err) {
+              state.hiddenExpenseUsages = [];
+            }
+          }
           if (s.key === 'zandi_password') {
             localStorage.setItem('zandi_password', s.value);
           }

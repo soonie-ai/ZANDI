@@ -1064,7 +1064,65 @@ function initForms() {
     });
   }
 
-  // 11.6) Agricultural Expenses Forms
+  // 11.6) Agricultural Expenses Forms & Filters
+  const newExpUsageInput = document.getElementById('new-expense-usage-input');
+  if (newExpUsageInput) {
+    newExpUsageInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        if (typeof addCustomExpenseUsage === 'function') addCustomExpenseUsage();
+      }
+    });
+  }
+
+  const filterExpMonth = document.getElementById('filter-expense-month');
+  const filterExpStart = document.getElementById('filter-expense-start');
+  const filterExpEnd = document.getElementById('filter-expense-end');
+  const filterExpSearch = document.getElementById('filter-expense-search');
+  const filterExpMulti = document.getElementById('filter-expense-multi-toggle');
+
+  if (filterExpMonth) {
+    filterExpMonth.addEventListener('change', () => {
+      expenseFilters.month = filterExpMonth.value;
+      if (expenseFilters.month) {
+        if (filterExpStart) filterExpStart.value = '';
+        if (filterExpEnd) filterExpEnd.value = '';
+        expenseFilters.startDate = '';
+        expenseFilters.endDate = '';
+      }
+      renderExpenses();
+    });
+  }
+
+  const handleExpDateRangeChange = () => {
+    expenseFilters.startDate = filterExpStart ? filterExpStart.value : '';
+    expenseFilters.endDate = filterExpEnd ? filterExpEnd.value : '';
+    if (expenseFilters.startDate || expenseFilters.endDate) {
+      if (filterExpMonth) filterExpMonth.value = '';
+      expenseFilters.month = '';
+    }
+    renderExpenses();
+  };
+  if (filterExpStart) filterExpStart.addEventListener('change', handleExpDateRangeChange);
+  if (filterExpEnd) filterExpEnd.addEventListener('change', handleExpDateRangeChange);
+
+  if (filterExpSearch) {
+    filterExpSearch.addEventListener('input', () => {
+      expenseFilters.search = filterExpSearch.value;
+      renderExpenses();
+    });
+  }
+
+  if (filterExpMulti) {
+    filterExpMulti.addEventListener('change', () => {
+      expenseFilters.multiSelect = filterExpMulti.checked;
+      if (!expenseFilters.multiSelect && expenseFilters.selectedUsages.length > 1) {
+        expenseFilters.selectedUsages = [expenseFilters.selectedUsages[0]];
+      }
+      renderExpenses();
+    });
+  }
+
   const expenseForm = document.getElementById('expense-form');
   if (expenseForm) {
     expenseForm.addEventListener('submit', async (e) => {
@@ -1073,6 +1131,13 @@ function initForms() {
       const usage = document.getElementById('expense-usage').value.trim();
       const amount = document.getElementById('expense-amount').value.replace(/[^0-9]/g, '');
       const notes = document.getElementById('expense-notes').value.trim();
+
+      // 숨김(삭제) 처리했던 항목을 직접 입력해 등록하면 자동 복원
+      if (usage && Array.isArray(state.hiddenExpenseUsages) && state.hiddenExpenseUsages.includes(usage)) {
+        if (typeof restoreExpenseUsageName === 'function') {
+          await restoreExpenseUsageName(usage);
+        }
+      }
 
       await addExpense(usage, amount, notes, date);
 
@@ -1093,6 +1158,12 @@ function initForms() {
       exp.usage = document.getElementById('edit-expense-usage').value.trim();
       exp.amount = Number(document.getElementById('edit-expense-amount').value.replace(/[^0-9]/g, '')) || 0;
       exp.notes = document.getElementById('edit-expense-notes').value.trim();
+
+      if (exp.usage && Array.isArray(state.hiddenExpenseUsages) && state.hiddenExpenseUsages.includes(exp.usage)) {
+        if (typeof restoreExpenseUsageName === 'function') {
+          await restoreExpenseUsageName(exp.usage);
+        }
+      }
 
       saveState();
       renderAll();

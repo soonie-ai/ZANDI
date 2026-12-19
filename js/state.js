@@ -61,6 +61,9 @@ const INITIAL_EXPENSES = [
   { id: 'exp-2', expenseDate: '2026-06-14', usage: '송정농약사 제초제', amount: 85000, notes: '송정리 밭 잡초 제거' }
 ];
 
+// 기본 농자재 지출 자주 쓰는 항목 (실제 지출 내역 기반)
+const DEFAULT_EXPENSE_USAGES = ['지게차', '카드', '포대', '비료', '농약', '포크레인', '진동로라', '약차수리'];
+
 // App Data State
 let state = {
   customers: [],
@@ -71,6 +74,8 @@ let state = {
   expenses: [],
   recent_activities: [],
   hiddenEtcSubCustomers: [],
+  customExpenseUsages: [],
+  hiddenExpenseUsages: [],
   isAuthenticated: false
 };
 
@@ -97,6 +102,15 @@ let attFilters = {
 let rentFilters = {
   village: '1', // 기본값 1동네
   isPaid: ''
+};
+
+let expenseFilters = {
+  selectedUsages: [], // 선택된 항목(사용처) 배열 (비어있으면 전체)
+  multiSelect: false, // 복수 항목 동시 선택 모드 여부
+  month: '',          // 'YYYY-MM'
+  startDate: '',
+  endDate: '',
+  search: ''          // 사용처/비고 키워드 검색
 };
 
 // 동네 이름 정의 (로컬 스토리지 캐싱 지원)
@@ -142,6 +156,22 @@ function loadState() {
         state.hiddenEtcSubCustomers = [];
       }
     }
+    if (!Array.isArray(state.customExpenseUsages)) {
+      try {
+        const cachedCustom = localStorage.getItem('expense_custom_usages');
+        state.customExpenseUsages = cachedCustom ? JSON.parse(cachedCustom) : [];
+      } catch (e) {
+        state.customExpenseUsages = [];
+      }
+    }
+    if (!Array.isArray(state.hiddenExpenseUsages)) {
+      try {
+        const cachedHiddenExp = localStorage.getItem('expense_hidden_usages');
+        state.hiddenExpenseUsages = cachedHiddenExp ? JSON.parse(cachedHiddenExp) : [];
+      } catch (e) {
+        state.hiddenExpenseUsages = [];
+      }
+    }
     if (state.customers) {
       const localSortOrder = localStorage.getItem('customer_sort_order');
       if (localSortOrder) {
@@ -167,6 +197,8 @@ function loadState() {
     state.expenses = INITIAL_EXPENSES;
     state.recent_activities = [];
     state.hiddenEtcSubCustomers = [];
+    state.customExpenseUsages = [];
+    state.hiddenExpenseUsages = [];
     saveState();
   }
   
@@ -200,7 +232,9 @@ function saveState() {
     rents: state.rents,
     expenses: state.expenses,
     recent_activities: state.recent_activities,
-    hiddenEtcSubCustomers: state.hiddenEtcSubCustomers || []
+    hiddenEtcSubCustomers: state.hiddenEtcSubCustomers || [],
+    customExpenseUsages: state.customExpenseUsages || [],
+    hiddenExpenseUsages: state.hiddenExpenseUsages || []
   }));
 }
 
