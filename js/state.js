@@ -76,6 +76,7 @@ let state = {
 // Filter States
 let filters = {
   customerId: '',
+  subCustomerName: '', // 기타거래처 상호명 필터 ('', '__UNSPECIFIED__', 또는 상호명)
   productType: '',
   startDate: '',
   endDate: '',
@@ -159,7 +160,7 @@ function loadState() {
     saveState();
   }
   
-  // 데이터 스키마 마이그레이션 (payments 배열 유무 확인)
+  // 데이터 스키마 마이그레이션 (payments 배열 유무 및 기타거래처 상호명 분리 확인)
   state.sales.forEach(sale => {
     if (!sale.payments) {
       if (sale.isCollected) {
@@ -167,6 +168,13 @@ function loadState() {
       } else {
         sale.payments = [];
       }
+    }
+    if (typeof decodeSaleNotesFromDb === 'function') {
+      const decoded = decodeSaleNotesFromDb(sale.notes, sale.subCustomerName);
+      sale.subCustomerName = decoded.subCustomerName;
+      sale.notes = decoded.notes;
+    } else if (sale.subCustomerName === undefined) {
+      sale.subCustomerName = '';
     }
   });
 

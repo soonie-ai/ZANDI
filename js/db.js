@@ -213,17 +213,23 @@ async function pullFromSupabase() {
     } else {
       state.customers.sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
     }
-    state.sales = sal.map(s => ({ 
-      id: s.id, 
-      customerId: s.customer_id, 
-      saleDate: s.sale_date, 
-      productType: s.product_type, 
-      quantity: s.quantity, 
-      price: s.price, 
-      isCollected: s.is_collected, 
-      notes: s.notes,
-      payments: s.payments || []
-    }));
+    state.sales = sal.map(s => {
+      const decoded = typeof decodeSaleNotesFromDb === 'function'
+        ? decodeSaleNotesFromDb(s.notes, s.sub_customer_name)
+        : { subCustomerName: (s.sub_customer_name || '').trim(), notes: s.notes || '' };
+      return { 
+        id: s.id, 
+        customerId: s.customer_id, 
+        subCustomerName: decoded.subCustomerName,
+        saleDate: s.sale_date, 
+        productType: s.product_type, 
+        quantity: s.quantity, 
+        price: s.price, 
+        isCollected: s.is_collected, 
+        notes: decoded.notes,
+        payments: s.payments || []
+      };
+    });
     state.workers = work.map(w => ({ 
       id: w.id, 
       name: w.name, 
@@ -370,6 +376,9 @@ async function removeCustomerSupabase(id) {
 async function pushSale(sale) {
   if (!supabaseClient) return;
   try {
+    const encodedNotes = typeof encodeSaleNotesForDb === 'function'
+      ? encodeSaleNotesForDb(sale.subCustomerName, sale.notes)
+      : (sale.notes || '');
     await supabaseClient.from('sales').upsert({
       id: sale.id,
       customer_id: sale.customerId,
@@ -378,22 +387,28 @@ async function pushSale(sale) {
       quantity: sale.quantity,
       price: sale.price,
       is_collected: sale.isCollected,
-      notes: sale.notes,
+      notes: encodedNotes,
       payments: sale.payments
     });
-    const customer = state.customers.find(c => c.id === sale.customerId)?.name || '알수없음';
-    logSystemActivity('sale_save', `'${customer}' 거래처의 ${sale.saleDate} 잔디 판매 건(규격: ${sale.productType}, 수량: ${sale.quantity})이 등록/수정되었습니다.`);
+    const customerObj = state.customers.find(c => c.id === sale.customerId);
+    const displayCustomer = typeof getSaleDisplayCustomerName === 'function'
+      ? getSaleDisplayCustomerName(sale, customerObj)
+      : (customerObj?.name || '알수없음');
+    logSystemActivity('sale_save', `'${displayCustomer}' 거래처의 ${sale.saleDate} 잔디 판매 건(규격: ${sale.productType}, 수량: ${sale.quantity})이 등록/수정되었습니다.`);
   } catch (e) { console.error(e); }
 }
 
 async function removeSaleSupabase(id) {
   if (!supabaseClient) return;
   const sale = state.sales.find(s => s.id === id);
-  const customer = sale ? (state.customers.find(c => c.id === sale.customerId)?.name || '알수없음') : '알수없음';
+  const customerObj = sale ? state.customers.find(c => c.id === sale.customerId) : null;
+  const displayCustomer = sale
+    ? (typeof getSaleDisplayCustomerName === 'function' ? getSaleDisplayCustomerName(sale, customerObj) : (customerObj?.name || '알수없음'))
+    : '알수없음';
   const date = sale ? sale.saleDate : '';
   try {
     await supabaseClient.from('sales').delete().eq('id', id);
-    logSystemActivity('sale_delete', `'${customer}' 거래처의 ${date} 판매 내역이 삭제되었습니다.`);
+    logSystemActivity('sale_delete', `'${displayCustomer}' 거래처의 ${date} 판매 내역이 삭제되었습니다.`);
   } catch (e) { console.error(e); }
 }
 

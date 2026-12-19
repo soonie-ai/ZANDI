@@ -155,11 +155,17 @@ function renderDashCalendar() {
       html += `<div class="flex flex-col gap-1 w-full mt-1 max-h-[60px] overflow-y-auto pr-0.5">`;
       daySales.forEach(sale => {
         const customer = state.customers.find(c => c.id === sale.customerId) || { name: '알수없음' };
+        const displayCust = (sale.subCustomerName && sale.subCustomerName.trim())
+          ? `${sale.subCustomerName.trim()}`
+          : customer.name;
+        const fullTitleCust = typeof getSaleDisplayCustomerName === 'function'
+          ? getSaleDisplayCustomerName(sale, customer)
+          : customer.name;
         const unitLabel = (sale.productType === '1818' || sale.productType === '1818t' || sale.productType === '3030' || sale.productType === '3030t' || sale.productType === '4060') ? '장' : '평';
         
         html += `
-          <div class="px-1 py-0.5 rounded text-[9px] font-semibold bg-emerald-950/40 text-emerald-400 border border-emerald-500/20 truncate" title="${customer.name}: ${sale.quantity}${unitLabel}">
-            ${customer.name}: ${sale.quantity}${unitLabel}
+          <div class="px-1 py-0.5 rounded text-[9px] font-semibold bg-emerald-950/40 text-emerald-400 border border-emerald-500/20 truncate" title="${escapeHtml(fullTitleCust)}: ${sale.quantity}${unitLabel}">
+            ${escapeHtml(displayCust)}: ${sale.quantity}${unitLabel}
           </div>
         `;
       });
@@ -200,15 +206,19 @@ window.openDashDayDetailsModal = function(dateStr) {
       const total = sale.quantity * sale.price;
       const unitLabel = (sale.productType === '1818' || sale.productType === '1818t' || sale.productType === '3030' || sale.productType === '3030t' || sale.productType === '4060') ? '장' : '평';
 
+      const subCustHtml = (sale.subCustomerName && sale.subCustomerName.trim())
+        ? `<span class="block text-[11px] font-bold text-amber-300 mt-0.5">↳ ${escapeHtml(sale.subCustomerName.trim())}</span>`
+        : '';
+
       const tr = document.createElement('tr');
       tr.className = 'border-b border-gray-800 hover:bg-emerald-950/20';
       tr.innerHTML = `
-        <td class="p-2 text-white font-medium">${customer.name}</td>
+        <td class="p-2 text-white font-medium">${escapeHtml(customer.name)}${subCustHtml}</td>
         <td class="p-2 text-gray-300">${PRODUCT_TYPE_LABELS[sale.productType] || '평당'}</td>
         <td class="p-2 text-right text-gray-300">${sale.quantity.toLocaleString()} ${unitLabel}</td>
         <td class="p-2 text-right text-gray-400">${sale.price.toLocaleString()}원</td>
         <td class="p-2 text-right text-emerald-400 font-bold">${total.toLocaleString()}원</td>
-        <td class="p-2 text-gray-400">${sale.notes || '-'}</td>
+        <td class="p-2 text-gray-400">${escapeHtml(sale.notes || '-')}</td>
       `;
       salesList.appendChild(tr);
     });
@@ -295,32 +305,92 @@ function renderUnpaidCustomers() {
   const list = document.getElementById('unpaid-customers-list');
   list.innerHTML = '';
 
+  const escapeJsArg = (str) => String(str || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+
   state.customers.forEach(customer => {
     const cSales = state.sales.filter(s => s.customerId === customer.id);
-    const total = cSales.reduce((sum, s) => sum + (s.quantity * s.price), 0);
-    const paid = cSales.reduce((sum, s) => sum + (s.payments || []).reduce((sm, p) => sm + p.amount, 0), 0);
-    
     const initialDebtVal = customer.initialDebt || 0;
     const initialCollectedVal = customer.initialDebtCollected || 0;
     const initialUncollected = Math.max(0, initialDebtVal - initialCollectedVal);
+
+    // 기타거래처인 경우 상호명(subCustomerName)별로 미수금을 분리 집계하여 한눈에 표시
+    if (typeof isEtcCustomer === 'function' && isEtcCustomer(customer)) {
+      const subMap = new Map();
+      cSales.forEach(s => {
+        const total = s.quantity * s.price;
+        const paid = (s.payments || []).reduce((sm, p) => sm + p.amount, 0);
+        const unpaid = total - paid;
+        if (unpaid <= 0) return;
+        const key = (s.subCustomerName || '').trim() || '__UNSPECIFIED__';
+        subMap.set(key, (subMap.get(key) || 0) + unpaid);
+      });
+
+      if (initialUncollected > 0) {
+        subMap.set('__UNSPECIFIED__', (subMap.get('__UNSPECIFIED__') || 0) + initialUncollected);
+      }
+
+      if (subMap.size > 0) {
+        // 금액 큰 순서대로 정렬하되, 미지정은 맨 아래로
+        const entries = Array.from(subMap.entries()).sort((a, b) => {
+          if (a[0] === '__UNSPECIFIED__') return 1;
+          if (b[0] === '__UNSPECIFIED__') return -1;
+          return b[1] - a[1];
+        });
+
+        entries.forEach(([subKey, subUnpaid]) => {
+          const isUnspecified = subKey === '__UNSPECIFIED__';
+          const labelText = isUnspecified ? '상호 미지정' : subKey;
+          const modalTitle = `${customer.name} (${labelText})`;
+          const tr = document.createElement('tr');
+          tr.className = 'border-b border-gray-800 hover:bg-amber-950/15 transition-colors';
+          tr.innerHTML = `
+            <td class="p-2 text-white font-medium">
+              <span class="text-[11px] text-slate-400">${escapeHtml(customer.name)}</span>
+              <span class="block text-xs font-bold mt-0.5 ${isUnspecified ? 'text-slate-400 italic' : 'text-amber-300'}">↳ ${escapeHtml(labelText)}</span>
+            </td>
+            <td class="p-2 text-gray-500 text-xs">${escapeHtml(customer.phone || '-')}</td>
+            <td class="p-2 text-right text-rose-400 font-bold">
+              <span class="cursor-pointer hover:underline text-rose-300 flex items-center justify-end gap-1" onclick="openMonthlyDebtModal('${escapeJsArg(customer.id)}', '${escapeJsArg(modalTitle)}', ${subUnpaid}, '${escapeJsArg(subKey)}')">
+                ${subUnpaid.toLocaleString()}원 <i data-lucide="eye" class="w-3 h-3 text-rose-400/60 inline"></i>
+              </span>
+            </td>
+            <td class="p-2 text-center">
+              <div class="flex items-center justify-center gap-1">
+                <button onclick="goToSalesTabWithFilter('${escapeJsArg(customer.id)}', '${escapeJsArg(subKey)}', 'uncollected')" class="text-[10px] text-amber-300 hover:text-amber-200 bg-amber-950/30 px-1.5 py-0.5 rounded border border-amber-500/30 transition-colors" title="해당 기타거래처 미수 장부 보기">
+                  장부
+                </button>
+                <button onclick="openMonthlyDebtModal('${escapeJsArg(customer.id)}', '${escapeJsArg(modalTitle)}', ${subUnpaid}, '${escapeJsArg(subKey)}')" class="text-[10px] text-rose-400 hover:text-rose-300 bg-rose-950/20 px-1.5 py-0.5 rounded border border-rose-500/10 transition-colors" title="월별 미수금 보기">
+                  월별
+                </button>
+              </div>
+            </td>
+          `;
+          list.appendChild(tr);
+        });
+      }
+      return;
+    }
+
+    const total = cSales.reduce((sum, s) => sum + (s.quantity * s.price), 0);
+    const paid = cSales.reduce((sum, s) => sum + (s.payments || []).reduce((sm, p) => sm + p.amount, 0), 0);
     const unpaid = (total - paid) + initialUncollected;
 
     if (unpaid > 0) {
       const tr = document.createElement('tr');
       tr.className = 'border-b border-gray-800 hover:bg-rose-950/10 transition-colors';
       tr.innerHTML = `
-        <td class="p-2 text-white font-medium">${customer.name}</td>
-        <td class="p-2 text-gray-400">${customer.phone || '-'}</td>
+        <td class="p-2 text-white font-medium">${escapeHtml(customer.name)}</td>
+        <td class="p-2 text-gray-400">${escapeHtml(customer.phone || '-')}</td>
         <td class="p-2 text-right text-rose-400 font-bold">
-          <span class="cursor-pointer hover:underline text-rose-300 flex items-center justify-end gap-1" onclick="openMonthlyDebtModal('${customer.id}', '${customer.name.replace(/'/g, "\\'")}', ${unpaid})">
+          <span class="cursor-pointer hover:underline text-rose-300 flex items-center justify-end gap-1" onclick="openMonthlyDebtModal('${escapeJsArg(customer.id)}', '${escapeJsArg(customer.name)}', ${unpaid})">
             ${unpaid.toLocaleString()}원 <i data-lucide="eye" class="w-3 h-3 text-rose-400/60 inline"></i>
           </span>
         </td>
         <td class="p-2 text-center flex items-center justify-center gap-1">
-          <button onclick="goToSalesTabWithFilter('${customer.id}')" class="text-[10px] text-zandiPrimary hover:text-emerald-400 bg-emerald-950/20 px-1.5 py-0.5 rounded border border-emerald-500/10 transition-colors" title="전체 장부 보기">
+          <button onclick="goToSalesTabWithFilter('${escapeJsArg(customer.id)}')" class="text-[10px] text-zandiPrimary hover:text-emerald-400 bg-emerald-950/20 px-1.5 py-0.5 rounded border border-emerald-500/10 transition-colors" title="전체 장부 보기">
             장부
           </button>
-          <button onclick="openMonthlyDebtModal('${customer.id}', '${customer.name.replace(/'/g, "\\'")}', ${unpaid})" class="text-[10px] text-rose-400 hover:text-rose-300 bg-rose-950/20 px-1.5 py-0.5 rounded border border-rose-500/10 transition-colors" title="월별 미수금 보기">
+          <button onclick="openMonthlyDebtModal('${escapeJsArg(customer.id)}', '${escapeJsArg(customer.name)}', ${unpaid})" class="text-[10px] text-rose-400 hover:text-rose-300 bg-rose-950/20 px-1.5 py-0.5 rounded border border-rose-500/10 transition-colors" title="월별 미수금 보기">
             월별
           </button>
         </td>
@@ -334,15 +404,35 @@ function renderUnpaidCustomers() {
   }
 }
 
-window.goToSalesTabWithFilter = function(custId) {
+window.goToSalesTabWithFilter = function(custId, subCustomerKey = '', collectStatus = '') {
   const salesTab = document.querySelector('.nav-tab[data-section="sales"]');
   if (salesTab) salesTab.click();
   
   const filterSelect = document.getElementById('filter-sale-customer');
   if (filterSelect) {
     filterSelect.value = custId;
-    filterSelect.dispatchEvent(new Event('change'));
   }
+  filters.customerId = custId;
+  filters.subCustomerName = subCustomerKey || '';
+
+  const statusSelect = document.getElementById('filter-sale-status');
+  if (statusSelect) {
+    statusSelect.value = collectStatus || '';
+  }
+  filters.collectStatus = collectStatus || '';
+
+  // 기간 필터 초기화하여 누락 없이 전체 미수 확인
+  const monthEl = document.getElementById('filter-sale-month');
+  const startEl = document.getElementById('filter-sale-start');
+  const endEl = document.getElementById('filter-sale-end');
+  if (monthEl) monthEl.value = '';
+  if (startEl) startEl.value = '';
+  if (endEl) endEl.value = '';
+  filters.month = '';
+  filters.startDate = '';
+  filters.endDate = '';
+
+  renderSales();
 };
 
 // 4.2. Customers View
@@ -378,6 +468,18 @@ function renderCustomers() {
 
     const prices = customer.prices || { '1818': 0, '1818t': 0, '3030': 0, '3030t': 0, '4060': 0, 'pyeong': 0, 'extra': 0 };
 
+    let etcUnpaidSubCount = 0;
+    if (typeof isEtcCustomer === 'function' && isEtcCustomer(customer)) {
+      const unpaidSubSet = new Set();
+      cSales.forEach(s => {
+        const unpaidVal = (s.quantity * s.price) - (s.payments || []).reduce((sm, p) => sm + p.amount, 0);
+        if (unpaidVal > 0) {
+          unpaidSubSet.add((s.subCustomerName || '').trim() || '__UNSPECIFIED__');
+        }
+      });
+      etcUnpaidSubCount = unpaidSubSet.size;
+    }
+
     const tr = document.createElement('tr');
     tr.className = 'border-b border-gray-800 hover:bg-emerald-950/20 customer-row-draggable';
     tr.setAttribute('draggable', 'true');
@@ -389,7 +491,10 @@ function renderCustomers() {
           <span class="checkmark"></span>
         </label>
       </td>
-      <td class="p-3 text-white font-medium">${customer.name}</td>
+      <td class="p-3 text-white font-medium">
+        ${escapeHtml(customer.name)}
+        ${etcUnpaidSubCount > 0 ? `<button type="button" onclick="goToSalesTabWithFilter('${customer.id}', '', 'uncollected')" class="block mt-1 text-[10px] text-amber-300 hover:text-amber-200 underline text-left">상호별 미수 ${etcUnpaidSubCount}곳 보기 →</button>` : ''}
+      </td>
       <td class="p-3 text-gray-400">${customer.phone || '-'}</td>
       <td class="p-3 text-xs">
         <div class="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11px] text-gray-300">
@@ -534,9 +639,120 @@ const PRODUCT_TYPE_LABELS = {
 };
 
 // 4.3. Sales View
+// 기타거래처 상호명 자동완성 datalist 갱신
+function renderEtcSubCustomerDatalist() {
+  const datalist = document.getElementById('etc-sub-customer-datalist');
+  if (!datalist || typeof getEtcSubCustomerNames !== 'function') return;
+  const names = getEtcSubCustomerNames();
+  datalist.innerHTML = '';
+  names.forEach(name => {
+    const opt = document.createElement('option');
+    opt.value = name;
+    datalist.appendChild(opt);
+  });
+}
+
+// 기타거래처 상호별 미수금 칩 클릭 시 필터 즉시 전환
+window.selectEtcSubCustomerFilter = function(subName) {
+  const subSelect = document.getElementById('filter-sale-sub-customer');
+  if (subSelect) {
+    subSelect.value = subName || '';
+  }
+  filters.subCustomerName = subName || '';
+  renderSales();
+};
+
 function renderSales() {
   const salesList = document.getElementById('sales-list');
   salesList.innerHTML = '';
+
+  // 기타거래처 상호명 자동완성 목록 최신화
+  renderEtcSubCustomerDatalist();
+
+  // 기타거래처 선택 시 상호 필터 드롭다운 및 상호별 미수금 요약 바 렌더링
+  const subFilterWrapper = document.getElementById('filter-sale-sub-customer-wrapper');
+  const subFilterSelect = document.getElementById('filter-sale-sub-customer');
+  const etcSummaryBar = document.getElementById('etc-uncollected-summary-bar');
+  const etcChipsContainer = document.getElementById('etc-uncollected-chips');
+
+  const isSelectedEtc = filters.customerId && typeof isEtcCustomer === 'function' && isEtcCustomer(filters.customerId);
+  if (isSelectedEtc) {
+    const etcSales = state.sales.filter(s => s.customerId === filters.customerId);
+    const subStats = new Map(); // key: subName or '__UNSPECIFIED__' -> { total, uncollected, count }
+
+    etcSales.forEach(s => {
+      const key = (s.subCustomerName || '').trim() || '__UNSPECIFIED__';
+      const total = s.quantity * s.price;
+      const collected = (s.payments || []).reduce((sum, p) => sum + p.amount, 0);
+      const uncollected = Math.max(0, total - collected);
+      if (!subStats.has(key)) {
+        subStats.set(key, { total: 0, uncollected: 0, count: 0 });
+      }
+      const stat = subStats.get(key);
+      stat.total += total;
+      stat.uncollected += uncollected;
+      stat.count += 1;
+    });
+
+    const sortedKeys = Array.from(subStats.keys()).sort((a, b) => {
+      if (a === '__UNSPECIFIED__') return 1;
+      if (b === '__UNSPECIFIED__') return -1;
+      const diffUnpaid = subStats.get(b).uncollected - subStats.get(a).uncollected;
+      if (diffUnpaid !== 0) return diffUnpaid;
+      return a.localeCompare(b, 'ko');
+    });
+
+    if (subFilterWrapper && subFilterSelect) {
+      subFilterWrapper.classList.remove('hidden');
+      const currentSubVal = filters.subCustomerName || '';
+      subFilterSelect.innerHTML = '<option value="">전체 기타 상호</option>';
+      sortedKeys.forEach(k => {
+        const stat = subStats.get(k);
+        const opt = document.createElement('option');
+        opt.value = k;
+        const label = k === '__UNSPECIFIED__' ? '(상호 미지정)' : k;
+        opt.textContent = stat.uncollected > 0
+          ? `${label} (미수 ${stat.uncollected.toLocaleString()}원)`
+          : `${label} (${stat.count}건)`;
+        subFilterSelect.appendChild(opt);
+      });
+      subFilterSelect.value = subStats.has(currentSubVal) ? currentSubVal : '';
+      filters.subCustomerName = subFilterSelect.value;
+    }
+
+    if (etcSummaryBar && etcChipsContainer) {
+      if (sortedKeys.length > 0) {
+        etcSummaryBar.classList.remove('hidden');
+        etcChipsContainer.innerHTML = '';
+        sortedKeys.forEach(k => {
+          const stat = subStats.get(k);
+          const isActive = filters.subCustomerName === k;
+          const label = k === '__UNSPECIFIED__' ? '상호 미지정' : k;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = isActive
+            ? 'px-2.5 py-1 rounded-md text-[11px] font-bold bg-amber-400 text-black border border-amber-300 shadow-sm transition-all'
+            : stat.uncollected > 0
+              ? 'px-2.5 py-1 rounded-md text-[11px] font-semibold bg-rose-950/40 text-rose-200 border border-rose-500/40 hover:bg-rose-900/50 transition-all'
+              : 'px-2.5 py-1 rounded-md text-[11px] font-medium bg-black/40 text-slate-300 border border-slate-700 hover:border-amber-400/50 transition-all';
+          btn.innerHTML = stat.uncollected > 0
+            ? `${escapeHtml(label)} <span class="${isActive ? 'text-rose-900' : 'text-rose-400'} font-extrabold ml-1">${stat.uncollected.toLocaleString()}원</span>`
+            : `${escapeHtml(label)} <span class="${isActive ? 'text-emerald-950' : 'text-emerald-400'} ml-1">완납</span>`;
+          btn.addEventListener('click', () => {
+            selectEtcSubCustomerFilter(isActive ? '' : k);
+          });
+          etcChipsContainer.appendChild(btn);
+        });
+      } else {
+        etcSummaryBar.classList.add('hidden');
+      }
+    }
+  } else {
+    if (subFilterWrapper) subFilterWrapper.classList.add('hidden');
+    if (subFilterSelect) subFilterSelect.value = '';
+    if (etcSummaryBar) etcSummaryBar.classList.add('hidden');
+    filters.subCustomerName = '';
+  }
 
   // YYYY-MM 형식의 모든 고유한 월 목록 추출하여 드롭다운 채우기
   const filterSaleMonthDropdown = document.getElementById('filter-sale-month');
@@ -563,6 +779,14 @@ function renderSales() {
   // Filter Sales list
   let filteredSales = state.sales.filter(sale => {
     if (filters.customerId && sale.customerId !== filters.customerId) return false;
+    if (filters.subCustomerName) {
+      const subTrim = (sale.subCustomerName || '').trim();
+      if (filters.subCustomerName === '__UNSPECIFIED__') {
+        if (subTrim !== '') return false;
+      } else if (subTrim !== filters.subCustomerName) {
+        return false;
+      }
+    }
     if (filters.productType && sale.productType !== filters.productType) return false;
     
     // 수금 상태 필터 (uncollected: 미수/부분수금, collected: 완납)
@@ -614,6 +838,14 @@ function renderSales() {
          </button>`
       : `<span class="text-slate-600 flex items-center justify-center">-</span>`;
 
+    const subNameTrim = (sale.subCustomerName || '').trim();
+    const isEtc = typeof isEtcCustomer === 'function' && isEtcCustomer(customer);
+    const customerCellHtml = subNameTrim
+      ? `${escapeHtml(customer.name)}<span class="block text-[11px] font-bold text-amber-300 mt-0.5">↳ ${escapeHtml(subNameTrim)}</span>`
+      : (isEtc
+        ? `${escapeHtml(customer.name)}<span class="block text-[10px] text-slate-500 italic mt-0.5">(상호 미지정)</span>`
+        : escapeHtml(customer.name));
+
     tr.innerHTML = `
       <td class="p-3 text-center pl-2">
         <label class="custom-checkbox inline-block">
@@ -622,7 +854,7 @@ function renderSales() {
         </label>
       </td>
       <td class="p-3 text-gray-400">${sale.saleDate}</td>
-      <td class="p-3 text-white font-medium whitespace-nowrap">${customer.name}</td>
+      <td class="p-3 text-white font-medium whitespace-nowrap">${customerCellHtml}</td>
       <td class="p-3 text-gray-300 font-semibold">${PRODUCT_TYPE_LABELS[sale.productType] || '평당'}</td>
       <td class="p-3 text-right text-gray-300">${sale.quantity.toLocaleString()} ${unitLabel}</td>
       <td class="p-3 text-right text-gray-400">${sale.price.toLocaleString()}원</td>
@@ -2144,7 +2376,10 @@ window.openPaymentModal = function(saleId) {
   const collectedAmount = (sale.payments || []).reduce((sum, p) => sum + p.amount, 0);
   const uncollectedAmount = totalAmount - collectedAmount;
   
-  document.getElementById('modal-cust-name').textContent = customer.name;
+  const displayCustName = typeof getSaleDisplayCustomerName === 'function'
+    ? getSaleDisplayCustomerName(sale, customer)
+    : customer.name;
+  document.getElementById('modal-cust-name').textContent = displayCustName;
   document.getElementById('modal-sale-date').textContent = sale.saleDate;
   document.getElementById('modal-product-type').textContent = PRODUCT_TYPE_LABELS[sale.productType] || '평당';
   document.getElementById('modal-total-amount').textContent = totalAmount.toLocaleString() + '원';
@@ -2369,9 +2604,49 @@ window.openAttendanceEditModal = function(id) {
 
 
 // Sale Edit Modal Actions
+window.updateEditSaleSubCustomerUI = function(customerId) {
+  const wrapper = document.getElementById('edit-sale-sub-customer-wrapper');
+  const subInput = document.getElementById('edit-sale-sub-customer');
+  const copyBtn = document.getElementById('btn-copy-note-to-sub-customer');
+  const notesInput = document.getElementById('edit-sale-notes');
+  if (!wrapper || !subInput) return;
+
+  const isEtc = typeof isEtcCustomer === 'function' && isEtcCustomer(customerId);
+  if (isEtc) {
+    wrapper.classList.remove('hidden');
+    if (copyBtn && notesInput) {
+      if (!subInput.value.trim() && notesInput.value.trim()) {
+        copyBtn.classList.remove('hidden');
+      } else {
+        copyBtn.classList.add('hidden');
+      }
+    }
+  } else {
+    wrapper.classList.add('hidden');
+    subInput.value = '';
+    if (copyBtn) copyBtn.classList.add('hidden');
+  }
+};
+
+window.copyEditNoteToSubCustomer = function() {
+  const subInput = document.getElementById('edit-sale-sub-customer');
+  const notesInput = document.getElementById('edit-sale-notes');
+  const copyBtn = document.getElementById('btn-copy-note-to-sub-customer');
+  if (!subInput || !notesInput) return;
+  const noteVal = notesInput.value.trim();
+  if (noteVal) {
+    subInput.value = noteVal;
+    notesInput.value = '';
+    if (copyBtn) copyBtn.classList.add('hidden');
+    subInput.focus();
+  }
+};
+
 window.openSaleEditModal = function(id) {
   const sale = state.sales.find(s => s.id === id);
   if (!sale) return;
+
+  renderEtcSubCustomerDatalist();
 
   const editSaleCustomerSelect = document.getElementById('edit-sale-customer');
   editSaleCustomerSelect.innerHTML = '';
@@ -2390,6 +2665,12 @@ window.openSaleEditModal = function(id) {
   document.getElementById('edit-sale-qty').value = sale.quantity;
   document.getElementById('edit-sale-price').value = formatAmountInput(String(sale.price || 0));
   document.getElementById('edit-sale-notes').value = sale.notes || '';
+
+  const editSubInput = document.getElementById('edit-sale-sub-customer');
+  if (editSubInput) {
+    editSubInput.value = sale.subCustomerName || '';
+  }
+  updateEditSaleSubCustomerUI(sale.customerId);
 
   document.getElementById('sale-edit-modal').classList.remove('hidden');
 };
@@ -2653,8 +2934,8 @@ window.collectDebtFromOlderSales = async function(customerId, payDate, payAmount
   }
 };
 
-// 4.5.3. 거래처 월별 누적 미수금 모달 및 장부 연동
-window.openMonthlyDebtModal = function(customerId, customerName, totalUncollected) {
+// 4.5.3. 거래처 월별 누적 미수금 모달 및 장부 연동 (기타거래처 상호별 조회 지원)
+window.openMonthlyDebtModal = function(customerId, customerName, totalUncollected, subCustomerKey = '') {
   const customer = state.customers.find(c => c.id === customerId);
   if (!customer) return;
 
@@ -2664,9 +2945,10 @@ window.openMonthlyDebtModal = function(customerId, customerName, totalUncollecte
   const listContainer = document.getElementById('monthly-debt-modal-list');
   listContainer.innerHTML = '';
 
-  // 1) 기초 미수금(이전 이월) 렌더링
-  const initialDebtVal = customer.initialDebt || 0;
-  const initialCollectedVal = customer.initialDebtCollected || 0;
+  // 1) 기초 미수금(이전 이월) 렌더링 (특정 기타 상호만 볼 때는 제외, 전체 또는 미지정일 때만 표시)
+  const includeInitial = !subCustomerKey || subCustomerKey === '__UNSPECIFIED__';
+  const initialDebtVal = includeInitial ? (customer.initialDebt || 0) : 0;
+  const initialCollectedVal = includeInitial ? (customer.initialDebtCollected || 0) : 0;
   const initialUncollected = Math.max(0, initialDebtVal - initialCollectedVal);
   
   if (initialUncollected > 0) {
@@ -2677,12 +2959,20 @@ window.openMonthlyDebtModal = function(customerId, customerName, totalUncollecte
       <td class="py-2 text-right text-gray-400">${initialDebtVal.toLocaleString()}원</td>
       <td class="py-2 text-right text-rose-400 font-bold">${initialUncollected.toLocaleString()}원</td>
     `;
-    tr.onclick = () => goSalesTabWithFilter(customerId, '');
+    tr.onclick = () => goSalesTabWithFilter(customerId, '', subCustomerKey);
     listContainer.appendChild(tr);
   }
 
   // 2) 월별 거래 미수금 계산 및 정렬
-  const clientSales = state.sales.filter(s => s.customerId === customerId);
+  const clientSales = state.sales.filter(s => {
+    if (s.customerId !== customerId) return false;
+    if (subCustomerKey) {
+      const sub = (s.subCustomerName || '').trim();
+      if (subCustomerKey === '__UNSPECIFIED__') return sub === '';
+      return sub === subCustomerKey;
+    }
+    return true;
+  });
   const monthlyData = {};
 
   clientSales.forEach(sale => {
@@ -2713,7 +3003,7 @@ window.openMonthlyDebtModal = function(customerId, customerName, totalUncollecte
         <td class="py-2 text-right text-gray-400">${data.totalSales.toLocaleString()}원</td>
         <td class="py-2 text-right text-rose-400 font-bold">${data.totalUncollected.toLocaleString()}원</td>
       `;
-      tr.onclick = () => goSalesTabWithFilter(customerId, month);
+      tr.onclick = () => goSalesTabWithFilter(customerId, month, subCustomerKey);
       listContainer.appendChild(tr);
     }
   });
@@ -2726,7 +3016,7 @@ window.openMonthlyDebtModal = function(customerId, customerName, totalUncollecte
   document.getElementById('customer-monthly-debt-modal').classList.remove('hidden');
 };
 
-window.goSalesTabWithFilter = function(customerId, yearMonth) {
+window.goSalesTabWithFilter = function(customerId, yearMonth, subCustomerKey = '') {
   // 1) 판매 대장 탭(sales) 클릭 트리거
   const salesTab = document.querySelector('.nav-tab[data-section="sales"]');
   if (salesTab) salesTab.click();
@@ -2735,7 +3025,6 @@ window.goSalesTabWithFilter = function(customerId, yearMonth) {
   const customerDropdown = document.getElementById('filter-sale-customer');
   if (customerDropdown) {
     customerDropdown.value = customerId;
-    customerDropdown.dispatchEvent(new Event('change'));
   }
 
   const startDateInput = document.getElementById('filter-sale-start');
@@ -2760,6 +3049,7 @@ window.goSalesTabWithFilter = function(customerId, yearMonth) {
   filters.endDate = endDateInput ? endDateInput.value : '';
   filters.month = saleMonthSelect ? saleMonthSelect.value : '';
   if (customerDropdown) filters.customerId = customerId;
+  filters.subCustomerName = subCustomerKey || '';
 
   // 4) 렌더링 갱신
   renderSales();
@@ -2910,9 +3200,15 @@ window.openStatementModal = function() {
 
     const startDate = document.getElementById('filter-sale-start').value;
     const endDate = document.getElementById('filter-sale-end').value;
+    const subCustFilter = filters.subCustomerName || '';
 
     salesData = state.sales.filter(sale => {
       if (sale.customerId !== custId) return false;
+      if (subCustFilter) {
+        const subTrim = (sale.subCustomerName || '').trim();
+        if (subCustFilter === '__UNSPECIFIED__' && subTrim !== '') return false;
+        if (subCustFilter !== '__UNSPECIFIED__' && subTrim !== subCustFilter) return false;
+      }
       if (startDate && sale.saleDate < startDate) return false;
       if (endDate && sale.saleDate > endDate) return false;
       
@@ -2954,8 +3250,12 @@ window.openStatementModal = function() {
     toggleStatementDeleteColumn(false);
   }, 0);
 
-  // 모달 데이터 셋업
-  document.getElementById('stmt-customer-name').textContent = `${customer.name} 귀하`;
+  // 모달 데이터 셋업 (기타거래처 상호명이 하나로 통일되어 있으면 실제 상호명을 수신자로 자동 표시)
+  const uniqueSubNames = Array.from(new Set(salesData.map(s => (s.subCustomerName || '').trim()).filter(Boolean)));
+  const stmtRecipientName = (uniqueSubNames.length === 1 && salesData.every(s => (s.subCustomerName || '').trim() === uniqueSubNames[0]))
+    ? uniqueSubNames[0]
+    : (filters.subCustomerName && filters.subCustomerName !== '__UNSPECIFIED__' ? filters.subCustomerName : customer.name);
+  document.getElementById('stmt-customer-name').textContent = `${stmtRecipientName} 귀하`;
   
   // 발행일자 세팅 (오늘 날짜)
   const today = new Date().toISOString().split('T')[0];

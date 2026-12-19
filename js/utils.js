@@ -72,3 +72,79 @@ function attachAmountFormat(inputIdOrElement) {
   });
 }
 
+/**
+ * HTML 특수문자 이스케이프 (상호명/메모 안전 렌더링용)
+ */
+function escapeHtml(str) {
+  if (str === null || str === undefined) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
+ * 거래처가 '기타' 계열 거래처인지 판별 (이름에 '기타' 포함 여부)
+ */
+function isEtcCustomer(customerOrId) {
+  let customer = customerOrId;
+  if (typeof customerOrId === 'string') {
+    if (typeof state === 'undefined' || !state.customers) return false;
+    customer = state.customers.find(c => c.id === customerOrId);
+  }
+  return Boolean(customer && customer.name && customer.name.includes('기타'));
+}
+
+/**
+ * DB 스키마 변경 없이 Supabase notes 컬럼에 기타거래처 상호명을 안전하게 인코딩
+ */
+function encodeSaleNotesForDb(subCustomerName, notes) {
+  const cleanSub = (subCustomerName || '').trim().replace(/\]\]/g, ')');
+  const cleanNotes = (notes || '').trim();
+  if (!cleanSub) return cleanNotes;
+  return cleanNotes ? `[[상호:${cleanSub}]] ${cleanNotes}` : `[[상호:${cleanSub}]]`;
+}
+
+/**
+ * DB에서 읽어온 notes(및 선택적 sub_customer_name)에서 기타거래처 상호명과 순수 메모를 분리
+ */
+function decodeSaleNotesFromDb(rawNotes, explicitSubName) {
+  const raw = rawNotes || '';
+  const match = raw.match(/^\[\[상호:([^\]]+)\]\]\s*([\s\S]*)$/);
+  if (match) {
+    return {
+      subCustomerName: ((explicitSubName || '').trim() || match[1].trim()),
+      notes: (match[2] || '').trim()
+    };
+  }
+  return {
+    subCustomerName: (explicitSubName || '').trim(),
+    notes: raw
+  };
+}
+
+/**
+ * 판매 건의 표시용 거래처명 반환 (예: '기타거래처 (OO조경)')
+ */
+function getSaleDisplayCustomerName(sale, customer) {
+  const baseName = customer ? customer.name : '삭제된 거래처';
+  const sub = sale && sale.subCustomerName ? sale.subCustomerName.trim() : '';
+  return sub ? `${baseName} (${sub})` : baseName;
+}
+
+/**
+ * 등록된 모든 기타거래처 상호명 고유 목록 반환 (자동완성/필터용)
+ */
+function getEtcSubCustomerNames(customerId = '') {
+  if (typeof state === 'undefined' || !state.sales) return [];
+  const nameSet = new Set();
+  state.sales.forEach(s => {
+    if (customerId && s.customerId !== customerId) return;
+    const sub = (s.subCustomerName || '').trim();
+    if (sub) nameSet.add(sub);
+  });
+  return Array.from(nameSet).sort((a, b) => a.localeCompare(b, 'ko'));
+}
+

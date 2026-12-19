@@ -282,10 +282,23 @@ function initForms() {
     document.getElementById('customer-form').reset();
   });
 
-  // 2) 판매 등록시 거래처 선택에 따른 모든 품목 단가 일괄 업데이트
+  // 2) 판매 등록시 거래처 선택에 따른 모든 품목 단가 일괄 업데이트 + 기타거래처 상호명 입력칸 토글
+  const toggleSaleSubCustomerField = (custId) => {
+    const wrapper = document.getElementById('sale-sub-customer-wrapper');
+    const input = document.getElementById('sale-sub-customer');
+    if (!wrapper || !input) return;
+    if (typeof isEtcCustomer === 'function' && isEtcCustomer(custId)) {
+      wrapper.classList.remove('hidden');
+    } else {
+      wrapper.classList.add('hidden');
+      input.value = '';
+    }
+  };
+
   document.getElementById('sale-customer').addEventListener('change', () => {
     const custId = document.getElementById('sale-customer').value;
     const customer = state.customers.find(c => c.id === custId);
+    toggleSaleSubCustomerField(custId);
     
     const rows = document.querySelectorAll('.sale-item-row');
     rows.forEach(row => {
@@ -316,6 +329,10 @@ function initForms() {
     const customerId = document.getElementById('sale-customer').value;
     const saleDate = document.getElementById('sale-date').value;
     const notes = document.getElementById('sale-notes').value.trim();
+    const subCustomerEl = document.getElementById('sale-sub-customer');
+    const subCustomerName = (typeof isEtcCustomer === 'function' && isEtcCustomer(customerId) && subCustomerEl)
+      ? subCustomerEl.value.trim()
+      : '';
 
     const rows = document.querySelectorAll('.sale-item-row');
     if (rows.length === 0) {
@@ -347,6 +364,7 @@ function initForms() {
       const newSale = {
         id,
         customerId,
+        subCustomerName,
         saleDate,
         productType,
         quantity,
@@ -366,8 +384,9 @@ function initForms() {
     document.getElementById('sale-form').reset();
     document.getElementById('sale-items-container').innerHTML = '';
     
-    // 이전 거래처 선택 유지
+    // 이전 거래처 선택 유지 (+ 기타거래처 상호명 칸 유지)
     document.getElementById('sale-customer').value = prevCustomerId;
+    toggleSaleSubCustomerField(prevCustomerId);
     
     addSaleItemRow(); // 기본 한줄 추가
     document.getElementById('sale-date').value = new Date().toISOString().split('T')[0];
@@ -510,6 +529,13 @@ function initForms() {
   // 8) Advanced Filters Event Listeners for Sales
   const applyFilters = () => {
     filters.customerId = document.getElementById('filter-sale-customer').value;
+    const subCustEl = document.getElementById('filter-sale-sub-customer');
+    if (typeof isEtcCustomer === 'function' && isEtcCustomer(filters.customerId)) {
+      filters.subCustomerName = subCustEl ? subCustEl.value : '';
+    } else {
+      filters.subCustomerName = '';
+      if (subCustEl) subCustEl.value = '';
+    }
     const statusEl = document.getElementById('filter-sale-status');
     filters.collectStatus = statusEl ? statusEl.value : '';
     filters.month = document.getElementById('filter-sale-month').value;
@@ -519,7 +545,17 @@ function initForms() {
     renderSales();
   };
 
-  document.getElementById('filter-sale-customer').addEventListener('change', applyFilters);
+  document.getElementById('filter-sale-customer').addEventListener('change', () => {
+    const subCustEl = document.getElementById('filter-sale-sub-customer');
+    if (subCustEl && !(typeof isEtcCustomer === 'function' && isEtcCustomer(document.getElementById('filter-sale-customer').value))) {
+      subCustEl.value = '';
+    }
+    applyFilters();
+  });
+  const filterSaleSubCustEl = document.getElementById('filter-sale-sub-customer');
+  if (filterSaleSubCustEl) {
+    filterSaleSubCustEl.addEventListener('change', applyFilters);
+  }
   const filterSaleStatusEl = document.getElementById('filter-sale-status');
   if (filterSaleStatusEl) {
     filterSaleStatusEl.addEventListener('change', applyFilters);
@@ -1162,6 +1198,15 @@ function initForms() {
     });
   }
 
+  const editSaleCustomerEl = document.getElementById('edit-sale-customer');
+  if (editSaleCustomerEl) {
+    editSaleCustomerEl.addEventListener('change', () => {
+      if (typeof updateEditSaleSubCustomerUI === 'function') {
+        updateEditSaleSubCustomerUI(editSaleCustomerEl.value);
+      }
+    });
+  }
+
   const editSaleForm = document.getElementById('edit-sale-form');
   if (editSaleForm) {
     editSaleForm.addEventListener('submit', async (e) => {
@@ -1171,6 +1216,10 @@ function initForms() {
       if (!sale) return;
 
       sale.customerId = document.getElementById('edit-sale-customer').value;
+      const editSubEl = document.getElementById('edit-sale-sub-customer');
+      sale.subCustomerName = (typeof isEtcCustomer === 'function' && isEtcCustomer(sale.customerId) && editSubEl)
+        ? editSubEl.value.trim()
+        : '';
       sale.saleDate = document.getElementById('edit-sale-date').value;
       sale.productType = document.getElementById('edit-sale-type').value;
       sale.quantity = Number(document.getElementById('edit-sale-qty').value);
